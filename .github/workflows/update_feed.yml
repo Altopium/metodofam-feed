@@ -1,0 +1,35 @@
+name: Aggiornamento Dati METODO FAM
+
+on:
+  schedule:
+    - cron: '30 21 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-market-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Scarica repository
+        uses: actions/checkout@v4
+
+      - name: Configura Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installa dipendenze
+        run: pip install -r requirements.txt
+
+      - name: Esegui motore dati a cascata
+        run: python build_fam_feed.py
+
+      - name: Salva file aggiornati su GitHub
+        run: |
+          git config user.name "Altopium Feed Bot"
+          git config user.email "bot@altopium.local"
+          git add data/
+          git diff --staged --quiet || git commit -m "Aggiornamento dati EOD $(date -u +'%Y-%m-%d %H:%M UTC')"
+          git push
