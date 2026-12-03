@@ -15,6 +15,11 @@ jobs:
       - name: Scarica repository
         uses: actions/checkout@v4
 
+      - name: Configura DNS
+        run: |
+          echo "nameserver 8.8.8.8" | sudo tee /etc/resolv.conf > /dev/null
+          echo "nameserver 1.1.1.1" | sudo tee -a /etc/resolv.conf > /dev/null
+
       - name: Configura Python
         uses: actions/setup-python@v5
         with:
