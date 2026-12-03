@@ -41,12 +41,20 @@ def _normalize_ticker(t):
     t = str(t).strip().upper()
     return t if t.startswith("^") else t.replace(".", "-")
 
+def _discover_fja_csv_urls():
+    urls = []
+    try:
+        api_txt = _http_get_text("https://github.com", timeout=20)
+        items = json.loads(api_txt)
+        csvs = [it["download_url"] for it in items if isinstance(it, dict) and str(it.get("name", "")).endswith(".csv") and "Historical Components" in str(it.get("name", "")) and it.get("download_url")]
+        urls.extend(sorted(csvs, reverse=True))
+    except Exception:
+        pass
+    urls.append("https://githubusercontent.com")
+    return urls
+
 def fetch_sp500_universe_map():
-    sources = [
-        "https://githubusercontent.com",
-        "https://githubusercontent.com",
-    ]
-    for url in sources:
+    for url in _discover_fja_csv_urls():
         try:
             txt = _http_get_text(url, timeout=25)
             df = pd.read_csv(io.StringIO(txt))
@@ -58,6 +66,7 @@ def fetch_sp500_universe_map():
                     if tks:
                         out[d] = sorted(set(tks))
                 if len(out) > 50:
+                    print(f"Universo storico caricato ({len(out)} date) da {url}")
                     return out
         except Exception:
             continue
@@ -67,6 +76,7 @@ def fetch_sp500_universe_map():
             if "Symbol" in tbl.columns:
                 tks = sorted({_normalize_ticker(x) for x in tbl["Symbol"].dropna()})
                 if len(tks) >= 400:
+                    print(f"Universo corrente caricato da Wikipedia ({len(tks)} titoli).")
                     return {datetime.now(timezone.utc).strftime("%Y-%m-%d"): tks}
     except Exception:
         pass
@@ -175,6 +185,7 @@ def main():
         start_str = (last_dt - timedelta(days=10)).strftime("%Y-%m-%d")
     else:
         start_str = "1995-01-01"
+    print(f"Avvio download prezzi da {start_str} per {len(all_tickers)} simboli...")
     fresh_data = download_prices_cascade(all_tickers, start_str)
     for tk, new_df in fresh_data.items():
         if tk in existing_data and not existing_data[tk].empty:
