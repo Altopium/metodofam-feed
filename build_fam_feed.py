@@ -1,5 +1,6 @@
 import os
 import io
+import re
 import time
 import json
 import gzip
@@ -25,66 +26,103 @@ INDEX_TICKERS = ["^GSPC", "^SP500TR"]
 STOOQ_INDEX_MAP = {"^GSPC": "^spx"}
 
 def _http_get_text(url, timeout=25):
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
+    headers = {
+        "User-Agent": "AltopiumMetodoFAM/1.0 (https://github.com; info@altopium.local) Python-requests",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+    try:
+        r = requests.get(url, headers=headers, timeout=timeout)
+        if r.status_code == 200 and r.text:
+            return r.text
+    except Exception:
+        pass
     if HAS_CFFI:
-        try:
-            r = cffi_requests.get(url, headers=headers, impersonate="chrome", timeout=timeout)
-            if r.status_code == 200 and r.text:
-                return r.text
-        except Exception:
-            pass
-    r = requests.get(url, headers=headers, timeout=timeout)
-    r.raise_for_status()
-    return r.text
+        r = cffi_requests.get(url, headers=headers, impersonate="chrome", timeout=timeout)
+        r.raise_for_status()
+        return r.text
+    raise RuntimeError(f"Download fallito: {url}")
 
 def _normalize_ticker(t):
     t = str(t).strip().upper()
     return t if t.startswith("^") else t.replace(".", "-")
 
-def _discover_fja_csv_urls():
-    urls = []
+def _fetch_current_sp500_tickers():
     try:
-        api_txt = _http_get_text("https://github.com", timeout=20)
-        items = json.loads(api_txt)
-        csvs = [it["download_url"] for it in items if isinstance(it, dict) and str(it.get("name", "")).endswith(".csv") and "Historical Components" in str(it.get("name", "")) and it.get("download_url")]
-        urls.extend(sorted(csvs, reverse=True))
-    except Exception:
-        pass
-    urls.append("https://githubusercontent.com")
-    return urls
+        csv_txt = _http_get_text("https://githubusercontent.com", timeout=20)
+        df = pd.read_csv(io.StringIO(csv_txt))
+        if "Symbol" in df.columns:
+            tks = sorted({_normalize_ticker(x) for x in df["Symbol"].dropna()})
+            if len(tks) >= 450:
+                print(f"OK DataHub: {len(tks)} titoli S&P 500.")
+                return tks
+    except Exception as e:
+        print(f"DataHub err: {e}")
 
-def fetch_sp500_universe_map():
-    for url in _discover_fja_csv_urls():
-        try:
-            txt = _http_get_text(url, timeout=25)
-            df = pd.read_csv(io.StringIO(txt))
-            if "date" in df.columns and "tickers" in df.columns:
-                out = {}
-                for _, row in df.iterrows():
-                    d = str(row["date"])[:10]
-                    tks = [_normalize_ticker(x) for x in str(row["tickers"]).split(",") if str(x).strip()]
-                    if tks:
-                        out[d] = sorted(set(tks))
-                if len(out) > 50:
-                    print(f"Universo storico caricato ({len(out)} date) da {url}")
-                    return out
-        except Exception:
-            continue
     try:
         html = _http_get_text("https://wikipedia.org", timeout=25)
         for tbl in pd.read_html(io.StringIO(html)):
             if "Symbol" in tbl.columns:
                 tks = sorted({_normalize_ticker(x) for x in tbl["Symbol"].dropna()})
-                if len(tks) >= 400:
-                    print(f"Universo corrente caricato da Wikipedia ({len(tks)} titoli).")
-                    return {datetime.now(timezone.utc).strftime("%Y-%m-%d"): tks}
-    except Exception:
-        pass
+                if len(tks) >= 450:
+                    print(f"OK Wikipedia: {len(tks)} titoli S&P 500.")
+                    return tks
+    except Exception as e:
+        print(f"Wikipedia err: {e}")
+
+    try:
+        html = _http_get_text("https://slickcharts.com", timeout=20)
+        for tbl in pd.read_html(io.StringIO(html)):
+            if "Symbol" in tbl.columns:
+                tks = sorted({_normalize_ticker(x) for x in tbl["Symbol"].dropna()})
+                if len(tks) >= 450:
+                    print(f"OK Slickcharts: {len(tks)} titoli S&P 500.")
+                    return tks
+    except Exception as e:
+        print(f"Slickcharts err: {e}")
+    return []
+
+def fetch_sp500_universe_map():
+    universe = {}
     if os.path.exists(UNIVERSE_FILE):
         with open(UNIVERSE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    raise RuntimeError("Impossibile scaricare la mappa storica S&P 500.")
+            universe = json.load(f)
 
+    if len(universe) < 50:
+        try:
+            page_html = _http_get_text("https://github.com", timeout=20)
+            matches = re.findall(r'S%26P%20500%20Historical%20Components%20%26%20Changes[^"\']*\.csv', page_html)
+            for fname in sorted(set(matches), reverse=True):
+                raw_url = f"https://githubusercontent.com{fname}"
+                try:
+                    txt = _http_get_text(raw_url, timeout=25)
+                    df = pd.read_csv(io.StringIO(txt))
+                    if "date" in df.columns and "tickers" in df.columns:
+                        for _, row in df.iterrows():
+                            d = str(row["date"])[:10]
+                            tks = [_normalize_ticker(x) for x in str(row["tickers"]).split(",") if str(x).strip()]
+                            if tks:
+                                universe[d] = sorted(set(tks))
+                        if len(universe) > 50:
+                            print(f"OK Storico 30 anni caricato ({len(universe)} date) da {fname}")
+                            break
+                except Exception:
+                    continue
+        except Exception as e:
+            print(f"Storico HTML err: {e}")
+
+    current_tks = _fetch_current_sp500_tickers()
+    if current_tks:
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if not universe:
+            universe[today_str] = current_tks
+        else:
+            last_key = sorted(universe.keys())[-1]
+            if sorted(set(universe[last_key])) != current_tks:
+                universe[today_str] = current_tks
+
+    if not universe:
+        raise RuntimeError("Nessun dato universo S&P 500 disponibile.")
+    return universe
 def _build_yf_session():
     if HAS_CFFI:
         try:
