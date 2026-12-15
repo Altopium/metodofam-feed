@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "provider_order": [
+    "yahoo_batch",
+    "nasdaq_api",
+    "stooq_csv"
+  ],
+  "yahoo_batch_size": 60,
+  "yahoo_pause_sec": 0.6,
+  "maintenance_message": ""
+}
